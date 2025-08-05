@@ -1,0 +1,80 @@
+services:
+  selfhost_com_db:
+    container_name: selfhost_com_db
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME:-selfhost-com}
+      POSTGRES_USER: ${DB_USER:-selfhost}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-selfhost}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    ports:
+      - ${DB_PORT}:5432
+    shm_size: "512mb"
+    networks:
+      - default
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${DB_USER:-selfhost} -d ${DB_NAME:-selfhost-com}",
+        ]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  selfhost_com_app:
+    container_name: selfhost_com_app
+    build:
+      context: .
+    depends_on:
+      - selfhost_com_db
+    ports:
+      - :3000
+    volumes:
+      - app_data:/usr/src/app
+    networks:
+      - default
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.app.rule=Host(`${TRAEFIK_URL:-selfhost.localhost}`) || Host(`www.${TRAEFIK_URL:-selfhost.localhost}`)"
+      - "traefik.http.routers.app.entrypoints=app,appsecure"
+      - "traefik.http.routers.app.tls.certresolver=letsencrypt"
+
+  selfhost_com_traefik:
+    image: traefik:v3.4
+    container_name: selfhost_com_traefik
+    environment:
+      TRAEFIK_SSL_EMAIL: ${TRAEFIK_SSL_EMAIL:-hi@selfhost.com}
+    command:
+      - "--log.level=DEBUG"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entryPoints.app.address=:80"
+      - "--entryPoints.appsecure.address=:443"
+      - "--entryPoints.app.http.redirections.entryPoint.to=appsecure"
+      - "--entryPoints.app.http.redirections.entryPoint.scheme=https"
+      - "--certificatesresolvers.letsencrypt.acme.email=${TRAEFIK_SSL_EMAIL:-hi@selfhost.com}"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/certs/acme.json"
+      - "--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8080:8080"
+    networks:
+      - default
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - traefik-certs:/certs
+
+volumes:
+  pg_data:
+    driver: local
+  app_data:
+    driver: local
+  traefik-certs:
+    driver: local
+
+networks:
+  default:
+    driver: bridge
